@@ -93,8 +93,6 @@ jobs:
         run: dotnet tool install --global autosdk.cli --prerelease
 
       - name: Download the published packages
-        # A repository that packs nothing uploads no artifact; the check then compiles the project.
-        continue-on-error: true
         uses: actions/download-artifact@v8
         with:
           pattern: nuget-packages-*
@@ -124,29 +122,25 @@ jobs:
           }
           trap cleanup EXIT
 
-          # The package whose lib/ holds this project's assembly; the project is compiled again only when
-          # there is no such package or the installed CLI predates `trim --package`, and that is reported.
+          # The package whose lib/ holds this project's assembly. The publish job always packs, so a missing
+          # or ambiguous package is a broken publish, not a reason to compile the SDK a second time.
           assembly="$(grep -o '<AssemblyName>[^<]*' "$PROJECT_PATH" | sed 's/<AssemblyName>//' || true)"
           assembly="${assembly:-$(basename "$PROJECT_PATH" .csproj)}"
-          package=""
-          matches=0
+          packages=()
           while IFS= read -r -d '' candidate; do
             # Listings are read whole: grep -q would stop early, and pipefail would count the writer's SIGPIPE.
             entries="$(unzip -Z1 "$candidate" 2>/dev/null)" || continue
             if grep -Eq "^lib/[^/]+/${assembly//./\\.}\.dll$" <<< "$entries"; then
-              package="$candidate"
-              matches=$((matches + 1))
+              packages+=("$candidate")
             fi
           done < <(find "$RUNNER_TEMP/sdk-packages" -name '*.nupkg' ! -name '*.symbols.nupkg' -print0 2>/dev/null)
 
-          help="$(autosdk trim --help)"
-          if [ "$matches" -eq 1 ] && grep -q -- '--package' <<< "$help"; then
-            echo "Trimming $(basename "$package") as the publish job built it"
-            autosdk trim --package "$package" --rid linux-x64
-          else
-            echo "::warning::No single package with $assembly.dll ($matches found) or no 'autosdk trim --package'; compiling $PROJECT_PATH again for the trim check"
-            autosdk trim "$PROJECT_PATH"
+          if [ "${#packages[@]}" -ne 1 ]; then
+            echo "::error::Expected exactly one published package with lib/*/$assembly.dll, found ${#packages[@]}: ${packages[*]:-none}"
+            exit 1
           fi
+          echo "Trimming $(basename "${packages[0]}") as the publish job built it"
+          autosdk trim --package "${packages[0]}" --rid linux-x64
 
   auto-stable-release:
     name: Automatic stable release
