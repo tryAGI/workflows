@@ -85,7 +85,7 @@ jobs:
           python -m venv .venv
           source .venv/bin/activate
           pip install --upgrade pip
-          pip install mkdocs-material 'pygments<2.20' mkdocs-copy-to-llm "${{ inputs.theme-source }}"
+          pip install mkdocs-material 'pygments>=2.20' mkdocs-copy-to-llm "${{ inputs.theme-source }}"
 
       - name: Build with MkDocs
         run: |
